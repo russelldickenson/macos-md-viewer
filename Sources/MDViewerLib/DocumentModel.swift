@@ -3,7 +3,7 @@ import Combine
 import SwiftSoup
 
 public class DocumentModel: ObservableObject {
-    @Published public var content: String = "# Welcome to md.Viewer\n\nDrag and drop a file or use the Open button to view markdown."
+    @Published public var content: String = "# Welcome to md.Viewer\n\nA clean, native macOS Markdown viewer with support for themes, custom fonts, and Hugo-style frontmatter.\n\nDrag and drop a file or use the Open button to view markdown."
     @Published public var title: String?
     @Published public var fileURL: URL?
     @Published public var isLoading: Bool = false
@@ -37,8 +37,11 @@ public class DocumentModel: ObservableObject {
                 // 3. Process Hugo shortcodes (admonitions)
                 let processedShortcodes = self.processShortcodes(withoutCSS)
                 
+                // 3.5. Process standard markdown-style callouts
+                let processedMarkdownCallouts = self.processMarkdownCallouts(processedShortcodes)
+                
                 // 4. Strip [!type] callout markers
-                let strippedCallouts = self.stripCalloutMarkers(processedShortcodes)
+                let strippedCallouts = self.stripCalloutMarkers(processedMarkdownCallouts)
                 
                 // 5. Strip markdown comments <!-- ... -->
                 let strippedText = self.stripComments(strippedCallouts)
@@ -111,15 +114,15 @@ public class DocumentModel: ObservableObject {
         var result = text
         
         let admonitions: [String: String] = [
-            "note": "📝",
+            "note": "📌",
             "warning": "⚠️",
-            "info": "ℹ️",
+            "info": "ℹ️", 
             "tip": "💡",
-            "important": "❗️",
-            "caution": "🛑",
+            "important": "‼️",
+            "caution": "🚫",
             "disclaimer": "⚠️",
-            "details": "📝",
-            "history": "🕰️"
+            "details": "📌",
+            "history": "🕐"
         ]
         
         for (type, emoji) in admonitions {
@@ -145,15 +148,82 @@ public class DocumentModel: ObservableObject {
         return result
     }
     
+    private func processMarkdownCallouts(_ text: String) -> String {
+        var result = text
+        
+        // Standard markdown callout patterns
+        let callouts: [String: String] = [
+            "note": "📌",
+            "tip": "💡", 
+            "important": "‼️",
+            "warning": "⚠️",
+            "caution": "🚫",
+            "info": "ℹ️"
+        ]
+        
+        for (type, emoji) in callouts {
+            // Pattern 1: **Note:** This is a note
+            let pattern1 = "\\*\\*\(type.capitalized):\\*\\*([\\s\\S]*?)(?=\\n\\n|\\n\\*\\*|$)"
+            if let regex = try? NSRegularExpression(pattern: pattern1, options: [.caseInsensitive]) {
+                let range = NSRange(result.startIndex..., in: result)
+                let matches = regex.matches(in: result, options: [], range: range)
+                
+                for match in matches.reversed() {
+                    if let fullRange = Range(match.range(at: 0), in: result),
+                       let contentRange = Range(match.range(at: 1), in: result) {
+                        let content = result[contentRange].trimmingCharacters(in: .whitespacesAndNewlines)
+                        let title = "> \(emoji) **\(type.capitalized)**\n"
+                        let replacement = "\n" + title + "> " + content.replacingOccurrences(of: "\n", with: "\n> ") + "\n"
+                        result.replaceSubrange(fullRange, with: replacement)
+                    }
+                }
+            }
+            
+            // Pattern 2: > **Note:** This is a note (already in blockquote)
+            let pattern2 = "^>\\s*\\*\\*\(type.capitalized):\\*\\*([\\s\\S]*?)(?=\\n[^>]|\\n\\n|$)"
+            if let regex = try? NSRegularExpression(pattern: pattern2, options: [.caseInsensitive, .anchorsMatchLines]) {
+                let range = NSRange(result.startIndex..., in: result)
+                let matches = regex.matches(in: result, options: [], range: range)
+                
+                for match in matches.reversed() {
+                    if let fullRange = Range(match.range(at: 0), in: result),
+                       let contentRange = Range(match.range(at: 1), in: result) {
+                        let content = result[contentRange].trimmingCharacters(in: .whitespacesAndNewlines)
+                        let replacement = "> \(emoji) **\(type.capitalized)**\n> " + content.replacingOccurrences(of: "\n", with: "\n> ")
+                        result.replaceSubrange(fullRange, with: replacement)
+                    }
+                }
+            }
+            
+            // Pattern 3: > Note: This is a note (without bold)
+            let pattern3 = "^>\\s*\(type.capitalized):([\\s\\S]*?)(?=\\n[^>]|\\n\\n|$)"
+            if let regex = try? NSRegularExpression(pattern: pattern3, options: [.caseInsensitive, .anchorsMatchLines]) {
+                let range = NSRange(result.startIndex..., in: result)
+                let matches = regex.matches(in: result, options: [], range: range)
+                
+                for match in matches.reversed() {
+                    if let fullRange = Range(match.range(at: 0), in: result),
+                       let contentRange = Range(match.range(at: 1), in: result) {
+                        let content = result[contentRange].trimmingCharacters(in: .whitespacesAndNewlines)
+                        let replacement = "> \(emoji) **\(type.capitalized)**\n> " + content.replacingOccurrences(of: "\n", with: "\n> ")
+                        result.replaceSubrange(fullRange, with: replacement)
+                    }
+                }
+            }
+        }
+        
+        return result
+    }
+    
     private func stripCalloutMarkers(_ text: String) -> String {
         var result = text
         
         let callouts: [String: String] = [
-            "NOTE": "📝",
+            "NOTE": "📌",
             "TIP": "💡",
-            "IMPORTANT": "❗️",
+            "IMPORTANT": "‼️",
             "WARNING": "⚠️",
-            "CAUTION": "🛑",
+            "CAUTION": "🚫",
             "INFO": "ℹ️"
         ]
         
@@ -203,6 +273,12 @@ public class DocumentModel: ObservableObject {
         content = content.replacingOccurrences(of: "</b>", with: "**", options: .caseInsensitive)
         content = content.replacingOccurrences(of: "<strong>", with: "**", options: .caseInsensitive)
         content = content.replacingOccurrences(of: "</strong>", with: "**", options: .caseInsensitive)
+        // Strip <i class="...">...</i> tags (with any attributes) and their content entirely
+        if let iClassRegex = try? NSRegularExpression(pattern: "<i\\s+[^>]*>[\\s\\S]*?</i>", options: [.caseInsensitive]) {
+            let iRange = NSRange(content.startIndex..., in: content)
+            content = iClassRegex.stringByReplacingMatches(in: content, options: [], range: iRange, withTemplate: "")
+        }
+        // Convert plain <i>...</i> (no attributes) to markdown italics
         content = content.replacingOccurrences(of: "<i>", with: "*", options: .caseInsensitive)
         content = content.replacingOccurrences(of: "</i>", with: "*", options: .caseInsensitive)
         content = content.replacingOccurrences(of: "<em>", with: "*", options: .caseInsensitive)

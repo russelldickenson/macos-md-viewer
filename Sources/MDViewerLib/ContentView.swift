@@ -9,6 +9,11 @@ public struct ContentView: View {
     @State private var isFormatPopoverPresented = false
     @State private var isHelpPresented = false
     @State private var showErrorAlert = false
+    @State private var sidebarWidth: CGFloat = 250
+    @State private var dragStartWidth: CGFloat? = nil
+    @State private var isDividerHovering = false
+    @State private var dragDebouncer: Timer?
+    @State private var targetSidebarWidth: CGFloat = 250
     @State private var isSidebarVisible = false
     
     @AppStorage("fontSize") private var fontSize: Double = 14.0
@@ -22,11 +27,16 @@ public struct ContentView: View {
             .background(backgroundColor)
             .overlay {
                 if document.isLoading {
-                    ProgressView()
-                        .scaleEffect(1.5)
-                        .padding(24)
-                        .background(.ultraThinMaterial)
-                        .cornerRadius(12)
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .scaleEffect(1.5)
+                        Text("Loading...")
+                            .font(.body)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(24)
+                    .background(.ultraThinMaterial)
+                    .cornerRadius(12)
                 }
             }
             .navigationTitle(windowTitle)
@@ -63,14 +73,62 @@ public struct ContentView: View {
     @ViewBuilder
     private var mainContent: some View {
         ScrollViewReader { proxy in
-            HSplitView {
+            HStack(spacing: 0) {
+                // Sidebar
                 if isSidebarVisible {
                     sidebarView(proxy: proxy)
-                        .frame(minWidth: 150, idealWidth: 250, maxWidth: 400)
-                        .layoutPriority(0)
-                        .background(Color(NSColor.controlBackgroundColor))
+                        .frame(width: sidebarWidth)
+                        .background(sidebarBackgroundColor)
+
+                    // Draggable divider
+                    ZStack {
+                        // Visible 1pt separator line
+                        Rectangle()
+                            .fill(Color(NSColor.separatorColor))
+                            .frame(width: 1)
+
+                        // Wider transparent hit area with grab dots
+                        ZStack {
+                            Color.clear.frame(width: 8)
+                            VStack(spacing: 3) {
+                                ForEach(0..<5, id: \.self) { _ in
+                                    Circle()
+                                        .fill(isDividerHovering ? Color.primary : Color.secondary.opacity(0.5))
+                                        .frame(width: 3, height: 3)
+                                }
+                            }
+                        }
+                        .frame(width: 8)
+                        .contentShape(Rectangle())
+                        .background(isDividerHovering ? Color.primary.opacity(0.1) : Color.clear)
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
+                                .onChanged { value in
+                                    if dragStartWidth == nil { dragStartWidth = sidebarWidth }
+                                    let proposed = (dragStartWidth ?? sidebarWidth) + value.translation.width
+                                    targetSidebarWidth = min(max(proposed, 150), 400)
+                                    
+                                    // Debounce rapid updates to improve performance
+                                    dragDebouncer?.invalidate()
+                                    dragDebouncer = Timer.scheduledTimer(withTimeInterval: 0.016, repeats: false) { _ in
+                                        sidebarWidth = targetSidebarWidth
+                                    }
+                                }
+                                .onEnded { _ in 
+                                    dragStartWidth = nil
+                                    dragDebouncer?.invalidate()
+                                    sidebarWidth = targetSidebarWidth
+                                }
+                        )
+                        .onHover { hovering in
+                            isDividerHovering = hovering
+                            if hovering { NSCursor.resizeLeftRight.push() }
+                            else { NSCursor.pop() }
+                        }
+                    }
                 }
-                
+
+                // Main content
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if let title = document.title {
@@ -79,17 +137,19 @@ public struct ContentView: View {
                                 .foregroundColor(titleColor)
                                 .padding(.top, 20)
                                 .padding(.horizontal)
-                            
+
                             Divider()
                                 .padding(.horizontal)
                         }
-                        
+
                         Markdown(document.content)
                             .markdownTheme(currentTheme)
                             .padding()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: document.fileURL == nil ? .center : .leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(maxWidth: .infinity)
             }
         }
         .frame(minWidth: 500, minHeight: 400)
@@ -107,6 +167,7 @@ public struct ContentView: View {
                         Text(item.title)
                             .lineLimit(1)
                             .padding(.leading, CGFloat((item.level - 1) * 10))
+                            .foregroundColor(sidebarTextColor)
                     }
                     .buttonStyle(.plain)
                 }
@@ -117,10 +178,11 @@ public struct ContentView: View {
     
     @ViewBuilder
     private var toolbarButtons: some View {
-        Button(action: { withAnimation { isSidebarVisible.toggle() } }) {
-            Label("Sidebar", systemImage: "sidebar.left")
+        Button(action: { isSidebarVisible.toggle() }) {
+            Label(isSidebarVisible ? "Hide Sidebar" : "Show Sidebar", 
+                  systemImage: isSidebarVisible ? "sidebar.left" : "sidebar.left")
         }
-        .help("Toggle Table of Contents")
+        .help(isSidebarVisible ? "Hide Table of Contents" : "Show Table of Contents")
         
         Button(action: { isImporting = true }) {
             Label("Open", systemImage: "folder")
@@ -284,6 +346,135 @@ public struct ContentView: View {
                 default:
                     FontFamily(.system(.default))
                 }
+                // Preserve Solarized text colors
+                if selectedTheme == .solarizedLight {
+                    ForegroundColor(Solarized.base00)
+                } else if selectedTheme == .solarizedDark {
+                    ForegroundColor(Solarized.base0)
+                }
+            }
+            .heading1 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.125))
+                    .markdownMargin(top: .em(2), bottom: .em(1))
+                    .markdownTextStyle {
+                        FontWeight(.bold)
+                        FontSize(.em(2))
+                        switch fontFamily {
+                        case "Monospace":
+                            FontFamily(.system(.monospaced))
+                        case "Serif":
+                            FontFamily(.system(.serif))
+                        default:
+                            FontFamily(.system(.default))
+                        }
+                        if selectedTheme == .solarizedLight {
+                            ForegroundColor(Solarized.orange)
+                        } else if selectedTheme == .solarizedDark {
+                            ForegroundColor(Solarized.orange)
+                        }
+                    }
+                    .id(configuration.content.renderPlainText().slugify())
+            }
+            .heading2 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.125))
+                    .markdownMargin(top: .em(2), bottom: .em(1))
+                    .markdownTextStyle {
+                        FontWeight(.bold)
+                        FontSize(.em(1.5))
+                        switch fontFamily {
+                        case "Monospace":
+                            FontFamily(.system(.monospaced))
+                        case "Serif":
+                            FontFamily(.system(.serif))
+                        default:
+                            FontFamily(.system(.default))
+                        }
+                        if selectedTheme == .solarizedLight {
+                            ForegroundColor(Solarized.orange)
+                        } else if selectedTheme == .solarizedDark {
+                            ForegroundColor(Solarized.orange)
+                        }
+                    }
+                    .id(configuration.content.renderPlainText().slugify())
+            }
+            .heading3 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.125))
+                    .markdownMargin(top: .em(1.5), bottom: .em(1))
+                    .markdownTextStyle {
+                        FontWeight(.bold)
+                        FontSize(.em(1.25))
+                        switch fontFamily {
+                        case "Monospace":
+                            FontFamily(.system(.monospaced))
+                        case "Serif":
+                            FontFamily(.system(.serif))
+                        default:
+                            FontFamily(.system(.default))
+                        }
+                        if selectedTheme == .solarizedLight {
+                            ForegroundColor(Solarized.orange)
+                        } else if selectedTheme == .solarizedDark {
+                            ForegroundColor(Solarized.orange)
+                        }
+                    }
+                    .id(configuration.content.renderPlainText().slugify())
+            }
+            .heading4 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.125))
+                    .markdownMargin(top: .em(1.5), bottom: .em(1))
+                    .markdownTextStyle {
+                        FontWeight(.bold)
+                        switch fontFamily {
+                        case "Monospace":
+                            FontFamily(.system(.monospaced))
+                        case "Serif":
+                            FontFamily(.system(.serif))
+                        default:
+                            FontFamily(.system(.default))
+                        }
+                    }
+                    .id(configuration.content.renderPlainText().slugify())
+            }
+            .heading5 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.125))
+                    .markdownMargin(top: .em(1.5), bottom: .em(1))
+                    .markdownTextStyle {
+                        FontWeight(.bold)
+                        FontSize(.em(0.875))
+                        switch fontFamily {
+                        case "Monospace":
+                            FontFamily(.system(.monospaced))
+                        case "Serif":
+                            FontFamily(.system(.serif))
+                        default:
+                            FontFamily(.system(.default))
+                        }
+                    }
+                    .id(configuration.content.renderPlainText().slugify())
+            }
+            .heading6 { configuration in
+                configuration.label
+                    .relativeLineSpacing(.em(0.125))
+                    .markdownMargin(top: .em(1.5), bottom: .em(1))
+                    .markdownTextStyle {
+                        FontWeight(.bold)
+                        FontSize(.em(0.85))
+                        ForegroundColor(.secondary)
+                        switch fontFamily {
+                        case "Monospace":
+                            FontFamily(.system(.monospaced))
+                        case "Serif":
+                            FontFamily(.system(.serif))
+                        default:
+                            FontFamily(.system(.default))
+                        }
+                    }
+                    .id(configuration.content.renderPlainText().slugify())
             }
             .codeBlock { configuration in
                 ScrollView(.horizontal) {
@@ -308,15 +499,15 @@ public struct ContentView: View {
                 let plainText = configuration.content.renderPlainText()
                 
                 let barColor: Color
-                if plainText.hasPrefix("📝 Note") || plainText.hasPrefix("📝 Details") {
+                if plainText.hasPrefix("📌 Note") || plainText.hasPrefix("📌 Details") {
                     barColor = .blue
                 } else if plainText.hasPrefix("💡 Tip") {
                     barColor = .green
-                } else if plainText.hasPrefix("❗️ Important") {
+                } else if plainText.hasPrefix("‼️ Important") {
                     barColor = .purple
                 } else if plainText.hasPrefix("⚠️ Warning") || plainText.hasPrefix("⚠️ Disclaimer") {
                     barColor = .orange
-                } else if plainText.hasPrefix("🛑 Caution") {
+                } else if plainText.hasPrefix("🚫 Caution") {
                     barColor = .red
                 } else if plainText.hasPrefix("ℹ️ Info") {
                     barColor = .cyan
@@ -366,6 +557,26 @@ public struct ContentView: View {
         switch selectedTheme {
         case .solarizedLight: return Solarized.orange
         case .solarizedDark: return Solarized.orange
+        default: return .primary
+        }
+    }
+    
+    private var sidebarBackgroundColor: Color {
+        switch selectedTheme {
+        case .solarizedLight: return Solarized.base3
+        case .solarizedDark: return Solarized.base03
+        case .light: return Color(NSColor.controlBackgroundColor)
+        case .dark: return Color(NSColor.controlBackgroundColor)
+        default: return Color(NSColor.controlBackgroundColor)
+        }
+    }
+    
+    private var sidebarTextColor: Color {
+        switch selectedTheme {
+        case .solarizedLight: return Solarized.base00
+        case .solarizedDark: return Solarized.base0
+        case .light: return .primary
+        case .dark: return .primary
         default: return .primary
         }
     }
