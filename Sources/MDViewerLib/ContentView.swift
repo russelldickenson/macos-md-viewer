@@ -3,7 +3,60 @@ import MarkdownUI
 import UniformTypeIdentifiers
 import SwiftSoup
 
-public struct ContentView: View {
+struct SidebarItem: View {
+    let title: String
+    let level: Int
+    let action: () -> Void
+    let sidebarTextColor: Color
+    let font: Font
+    
+    @State private var isHovering = false
+    
+    var body: some View {
+        Text(title)
+            .lineLimit(1)
+            .padding(.leading, CGFloat((level - 1) * 10))
+            .foregroundColor(sidebarTextColor)
+            .font(font)
+            .fontWeight(isHovering ? .bold : .regular)
+            .animation(.easeInOut(duration: 0.15), value: isHovering)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            action()
+        }
+        .onHover { hovering in
+            isHovering = hovering
+            if hovering {
+                NSCursor.pointingHand.push()
+            } else {
+                NSCursor.pop()
+            }
+        }
+    }
+}
+
+struct SidebarButtonStyle: ButtonStyle {
+    let sidebarTextColor: Color
+    let font: Font
+    
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundColor(sidebarTextColor)
+            .font(font)
+            .fontWeight(.regular)
+            .contentShape(Rectangle())
+            .onHover { isHovering in
+                if isHovering {
+                    NSCursor.pointingHand.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: configuration.isPressed)
+    }
+}
+    
+    public struct ContentView: View {
     @StateObject var document = DocumentModel()
     @State private var isImporting = false
     @State private var isFormatPopoverPresented = false
@@ -142,7 +195,7 @@ public struct ContentView: View {
                                 .padding(.horizontal)
                         }
 
-                        Markdown(document.content)
+                        Markdown(processSuperscripts(document.content))
                             .markdownTheme(currentTheme)
                             .padding()
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: document.fileURL == nil ? .center : .leading)
@@ -156,24 +209,18 @@ public struct ContentView: View {
     }
     
     func sidebarView(proxy: ScrollViewProxy) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
-                ForEach(document.tocItems) { item in
-                    Button(action: {
-                        withAnimation {
-                            proxy.scrollTo(item.anchor, anchor: .top)
-                        }
-                    }) {
-                        Text(item.title)
-                            .lineLimit(1)
-                            .padding(.leading, CGFloat((item.level - 1) * 10))
-                            .foregroundColor(sidebarTextColor)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding()
+        List(document.tocItems, id: \.id) { item in
+            SidebarItem(
+                title: item.title,
+                level: item.level,
+                action: {
+                    proxy.scrollTo(item.anchor, anchor: .top)
+                },
+                sidebarTextColor: sidebarTextColor,
+                font: getFont(size: fontSize * 0.9)
+            )
         }
+        .listStyle(.plain)
     }
     
     @ViewBuilder
@@ -185,12 +232,12 @@ public struct ContentView: View {
         .help(isSidebarVisible ? "Hide Table of Contents" : "Show Table of Contents")
         
         Button(action: { isImporting = true }) {
-            Label("Open", systemImage: "folder")
+            Label("Open", systemImage: "doc.badge.plus")
         }
         .help("Open Markdown File")
         
         Button(action: { isFormatPopoverPresented.toggle() }) {
-            Label("Format", systemImage: "textformat")
+            Label("Format", systemImage: "textformat.size")
         }
         .help("Show Formatting Options")
         .popover(isPresented: $isFormatPopoverPresented, arrowEdge: .bottom) {
@@ -199,7 +246,7 @@ public struct ContentView: View {
         }
         
         Button(action: { isHelpPresented = true }) {
-            Label("Help", systemImage: "info.circle")
+            Label("Help", systemImage: "info.circle.fill")
         }
         .help("About md.Viewer")
     }
@@ -266,7 +313,7 @@ public struct ContentView: View {
             // Font Size Controls
             HStack {
                 Button(action: { if fontSize > 8 { fontSize -= 1 } }) {
-                    Label("Smaller", systemImage: "textformat.size.smaller")
+                    Label("Smaller", systemImage: "minus")
                 }
                 .buttonStyle(.plain)
                 .help("Decrease Font Size")
@@ -280,7 +327,7 @@ public struct ContentView: View {
                 Spacer()
                 
                 Button(action: { if fontSize < 36 { fontSize += 1 } }) {
-                    Label("Larger", systemImage: "textformat.size.larger")
+                    Label("Larger", systemImage: "plus")
                 }
                 .buttonStyle(.plain)
                 .help("Increase Font Size")
@@ -297,7 +344,7 @@ public struct ContentView: View {
                 
                 Picker("Font", selection: $fontFamily) {
                     Text("System").tag("System")
-                    Text("Monospace").tag("Monospace")
+                    Text("Open Dyslexic").tag("OpenDyslexic")
                     Text("Serif").tag("Serif")
                 }
                 .pickerStyle(.segmented)
@@ -339,8 +386,8 @@ public struct ContentView: View {
             .text {
                 FontSize(fontSize)
                 switch fontFamily {
-                case "Monospace":
-                    FontFamily(.system(.monospaced))
+                case "OpenDyslexic":
+                    FontFamily(.custom("OpenDyslexic"))
                 case "Serif":
                     FontFamily(.system(.serif))
                 default:
@@ -361,8 +408,8 @@ public struct ContentView: View {
                         FontWeight(.bold)
                         FontSize(.em(2))
                         switch fontFamily {
-                        case "Monospace":
-                            FontFamily(.system(.monospaced))
+                        case "OpenDyslexic":
+                            FontFamily(.custom("OpenDyslexic"))
                         case "Serif":
                             FontFamily(.system(.serif))
                         default:
@@ -384,8 +431,8 @@ public struct ContentView: View {
                         FontWeight(.bold)
                         FontSize(.em(1.5))
                         switch fontFamily {
-                        case "Monospace":
-                            FontFamily(.system(.monospaced))
+                        case "OpenDyslexic":
+                            FontFamily(.custom("OpenDyslexic"))
                         case "Serif":
                             FontFamily(.system(.serif))
                         default:
@@ -407,8 +454,8 @@ public struct ContentView: View {
                         FontWeight(.bold)
                         FontSize(.em(1.25))
                         switch fontFamily {
-                        case "Monospace":
-                            FontFamily(.system(.monospaced))
+                        case "OpenDyslexic":
+                            FontFamily(.custom("OpenDyslexic"))
                         case "Serif":
                             FontFamily(.system(.serif))
                         default:
@@ -429,8 +476,8 @@ public struct ContentView: View {
                     .markdownTextStyle {
                         FontWeight(.bold)
                         switch fontFamily {
-                        case "Monospace":
-                            FontFamily(.system(.monospaced))
+                        case "OpenDyslexic":
+                            FontFamily(.custom("OpenDyslexic"))
                         case "Serif":
                             FontFamily(.system(.serif))
                         default:
@@ -447,8 +494,8 @@ public struct ContentView: View {
                         FontWeight(.bold)
                         FontSize(.em(0.875))
                         switch fontFamily {
-                        case "Monospace":
-                            FontFamily(.system(.monospaced))
+                        case "OpenDyslexic":
+                            FontFamily(.custom("OpenDyslexic"))
                         case "Serif":
                             FontFamily(.system(.serif))
                         default:
@@ -466,8 +513,8 @@ public struct ContentView: View {
                         FontSize(.em(0.85))
                         ForegroundColor(.secondary)
                         switch fontFamily {
-                        case "Monospace":
-                            FontFamily(.system(.monospaced))
+                        case "OpenDyslexic":
+                            FontFamily(.custom("OpenDyslexic"))
                         case "Serif":
                             FontFamily(.system(.serif))
                         default:
@@ -496,45 +543,17 @@ public struct ContentView: View {
                 .padding(.bottom)
             }
             .blockquote { configuration in
-                let plainText = configuration.content.renderPlainText()
-                
-                let barColor: Color
-                if plainText.hasPrefix("📌 Note") || plainText.hasPrefix("📌 Details") {
-                    barColor = .blue
-                } else if plainText.hasPrefix("💡 Tip") {
-                    barColor = .green
-                } else if plainText.hasPrefix("‼️ Important") {
-                    barColor = .purple
-                } else if plainText.hasPrefix("⚠️ Warning") || plainText.hasPrefix("⚠️ Disclaimer") {
-                    barColor = .orange
-                } else if plainText.hasPrefix("🚫 Caution") {
-                    barColor = .red
-                } else if plainText.hasPrefix("ℹ️ Info") {
-                    barColor = .cyan
-                } else {
-                    barColor = blockquoteBarColor
-                }
-
-                return configuration.label
-                    .padding(.leading, 16)
-                    .padding(.vertical, 4)
+                configuration.label
+                    .padding()
+                    .background(Color(NSColor.alternatingContentBackgroundColors[1]))
+                    .cornerRadius(8)
                     .overlay(
-                        Rectangle()
-                            .fill(barColor)
-                            .frame(width: 4),
-                        alignment: .leading
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(Color.primary.opacity(0.1), lineWidth: 1)
                     )
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom)
             }
-    }
-    
-    private var blockquoteBarColor: Color {
-        switch selectedTheme {
-        case .solarizedLight: return Solarized.base1
-        case .solarizedDark: return Solarized.base01
-        default: return .secondary.opacity(0.5)
-        }
     }
     
     var colorScheme: ColorScheme? {
@@ -579,5 +598,23 @@ public struct ContentView: View {
         case .dark: return .primary
         default: return .primary
         }
+    }
+    
+    private func getFont(size: CGFloat) -> Font {
+        switch fontFamily {
+        case "OpenDyslexic":
+            return Font.custom("OpenDyslexic", size: size)
+        case "Serif":
+            return Font.system(size: size, design: .serif)
+        default:
+            return Font.system(size: size, design: .default)
+        }
+    }
+    
+    private func processSuperscripts(_ markdown: String) -> String {
+        // Simple direct replacement - this should work if the HTML is preserved
+        return markdown
+            .replacingOccurrences(of: "<sup>", with: " ***")
+            .replacingOccurrences(of: "</sup>", with: "***")
     }
 }
