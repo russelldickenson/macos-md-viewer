@@ -9,6 +9,7 @@ public class DocumentModel: ObservableObject {
     @Published public var isLoading: Bool = false
     @Published public var errorMessage: String?
     @Published public var tocItems: [TOCItem] = []
+    @Published public var htmlTables: [String: String] = [:]
     
     public init() {}
 
@@ -58,6 +59,7 @@ public class DocumentModel: ObservableObject {
                     self.tocItems = extractedTOC
                     self.fileURL = url
                     self.isLoading = false
+                    self.htmlTables = self.htmlTables
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -254,15 +256,15 @@ public class DocumentModel: ObservableObject {
         if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
             let range = NSRange(content.startIndex..., in: content)
             let matches = regex.matches(in: content, options: [], range: range)
+            var tableIndex = 0
             
             for match in matches.reversed() {
                 if let matchRange = Range(match.range, in: content) {
                     let tableHtml = String(content[matchRange])
-                    if let doc = try? SwiftSoup.parse(tableHtml),
-                       let tableNode = try? doc.select("table").first(),
-                       let markdownTable = try? convertTableToMarkdown(tableNode) {
-                        content.replaceSubrange(matchRange, with: "\n" + markdownTable + "\n")
-                    }
+                    let placeholder = "<!--HTML_TABLE_\(tableIndex)-->"
+                    content.replaceSubrange(matchRange, with: placeholder)
+                    htmlTables[placeholder] = tableHtml
+                    tableIndex += 1
                 }
             }
         }
@@ -286,6 +288,10 @@ public class DocumentModel: ObservableObject {
         content = content.replacingOccurrences(of: "<u>", with: "", options: .caseInsensitive)
         content = content.replacingOccurrences(of: "</u>", with: "", options: .caseInsensitive)
         
+        // Handle superscript tags - convert to bold+italic markdown
+        content = content.replacingOccurrences(of: "<sup>", with: "***", options: .caseInsensitive)
+        content = content.replacingOccurrences(of: "</sup>", with: "***", options: .caseInsensitive)
+        
         return content
     }
     
@@ -300,8 +306,25 @@ public class DocumentModel: ObservableObject {
             
             var rowContent = "| "
             for cell in cells {
-                let text = try cell.text().replacingOccurrences(of: "|", with: "\\|")
-                rowContent += text + " | "
+                var cellHtml = try cell.html()
+                cellHtml = cellHtml.replacingOccurrences(of: "<sup>", with: "***")
+                cellHtml = cellHtml.replacingOccurrences(of: "</sup>", with: "***")
+                cellHtml = cellHtml.replacingOccurrences(of: "<sub>", with: "***")
+                cellHtml = cellHtml.replacingOccurrences(of: "</sub>", with: "***")
+                cellHtml = cellHtml.replacingOccurrences(of: "|", with: "\\|")
+                cellHtml = cellHtml.replacingOccurrences(of: "<br>", with: "\n")
+                cellHtml = cellHtml.replacingOccurrences(of: "<br/>", with: "\n")
+                cellHtml = cellHtml.replacingOccurrences(of: "<b>", with: "**")
+                cellHtml = cellHtml.replacingOccurrences(of: "</b>", with: "**")
+                cellHtml = cellHtml.replacingOccurrences(of: "<strong>", with: "**")
+                cellHtml = cellHtml.replacingOccurrences(of: "</strong>", with: "**")
+                cellHtml = cellHtml.replacingOccurrences(of: "<i>", with: "*")
+                cellHtml = cellHtml.replacingOccurrences(of: "</i>", with: "*")
+                cellHtml = cellHtml.replacingOccurrences(of: "<em>", with: "*")
+                cellHtml = cellHtml.replacingOccurrences(of: "</em>", with: "*")
+                cellHtml = cellHtml.replacingOccurrences(of: "<code>", with: "`")
+                cellHtml = cellHtml.replacingOccurrences(of: "</code>", with: "`")
+                rowContent += cellHtml + " | "
             }
             markdown += rowContent + "\n"
             

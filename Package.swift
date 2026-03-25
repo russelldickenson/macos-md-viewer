@@ -21,6 +21,9 @@ let package = Package(
             dependencies: [
                 .product(name: "MarkdownUI", package: "MarkdownUI"),
                 .product(name: "SwiftSoup", package: "SwiftSoup")
+            ],
+            resources: [
+                .process("Resources")
             ]
         ),
         .executableTarget(

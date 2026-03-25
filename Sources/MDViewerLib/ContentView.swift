@@ -2,6 +2,149 @@ import SwiftUI
 import MarkdownUI
 import UniformTypeIdentifiers
 import SwiftSoup
+import WebKit
+import AppKit
+
+struct HTMLTableView: View {
+    let html: String
+    let fontSize: CGFloat
+    @State private var tableHeight: CGFloat = 100
+    
+    var body: some View {
+        WebView(html: html, fontSize: fontSize, tableHeight: $tableHeight)
+            .frame(height: tableHeight)
+            .allowsHitTesting(false)
+    }
+}
+
+struct WebView: NSViewRepresentable {
+    let html: String
+    let fontSize: CGFloat
+    @Binding var tableHeight: CGFloat
+    
+    func makeNSView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        let userContentController = WKUserContentController()
+        userContentController.add(context.coordinator, name: "heightChanged")
+        configuration.userContentController = userContentController
+        
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.setValue(false, forKey: "drawsBackground")
+        
+        if let scrollView = webView.enclosingScrollView {
+            scrollView.hasVerticalScroller = false
+            scrollView.hasHorizontalScroller = false
+            scrollView.scrollerStyle = .overlay
+        }
+        
+        for subview in webView.subviews {
+            if let scrollView = subview as? NSScrollView {
+                scrollView.hasVerticalScroller = false
+                scrollView.hasHorizontalScroller = false
+            }
+        }
+        
+        context.coordinator.tableHeight = $tableHeight
+        
+        return webView
+    }
+    
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.tableHeight = $tableHeight
+        
+        let styledHtml = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <script>
+            window.onload = function() {
+                setTimeout(function() {
+                    var height = document.body.scrollHeight;
+                    window.webkit.messageHandlers.heightChanged.postMessage(height);
+                }, 50);
+            }
+            </script>
+            <style>
+                * {
+                    pointer-events: none;
+                }
+                body {
+                    font-size: \(fontSize)px;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                    padding: 0;
+                    margin: 0;
+                }
+                html, body {
+                    overflow: hidden;
+                }
+                table {
+                    border-collapse: collapse;
+                    width: 100%;
+                    margin: 10px 0;
+                    pointer-events: auto;
+                }
+                th, td {
+                    border: 1px solid #ddd;
+                    padding: 8px;
+                    text-align: left;
+                }
+                th {
+                    background-color: #f2f2f2;
+                }
+                tr:nth-child(even) {
+                    background-color: #f9f9f9;
+                }
+                sup {
+                    vertical-align: super;
+                    font-size: smaller;
+                }
+                sub {
+                    vertical-align: sub;
+                    font-size: smaller;
+                }
+            </style>
+        </head>
+        <body>
+            \(html)
+        </body>
+        </html>
+        """
+        webView.loadHTMLString(styledHtml, baseURL: nil)
+    }
+    
+    func makeCoordinator() -> Coordinator {
+        Coordinator(tableHeight: $tableHeight)
+    }
+    
+    class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        var tableHeight: Binding<CGFloat>
+        
+        init(tableHeight: Binding<CGFloat>) {
+            self.tableHeight = tableHeight
+        }
+        
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "heightChanged", let height = message.body as? CGFloat {
+                DispatchQueue.main.async {
+                    self.tableHeight.wrappedValue = height
+                }
+            }
+        }
+        
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if navigationAction.navigationType == .linkActivated {
+                if let url = navigationAction.request.url {
+                    NSWorkspace.shared.open(url)
+                }
+                decisionHandler(.cancel)
+            } else {
+                decisionHandler(.allow)
+            }
+        }
+    }
+}
 
 struct SidebarItem: View {
     let title: String
@@ -73,11 +216,14 @@ struct SidebarButtonStyle: ButtonStyle {
     @AppStorage("fontFamily") private var fontFamily: String = "System"
     @AppStorage("selectedTheme") private var selectedTheme: AppTheme = .system
     
+    @Environment(\.colorScheme) private var systemColorScheme
+    
     public init() {}
     
     public var body: some View {
         mainContent
-            .background(backgroundColor)
+            .background(viewBackgroundColor)
+            .id(systemColorScheme)
             .overlay {
                 if document.isLoading {
                     VStack(spacing: 12) {
@@ -121,6 +267,68 @@ struct SidebarButtonStyle: ButtonStyle {
     
     private var windowTitle: String {
         document.title ?? document.fileURL?.lastPathComponent ?? "md.Viewer"
+    }
+    
+    @ViewBuilder
+    private var contentWithTables: some View {
+        let content = document.content
+        let tables = document.htmlTables
+        
+        if tables.isEmpty {
+            Markdown(content)
+                .markdownTheme(currentTheme)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(parseContentWithTables(content: content, tables: tables).enumerated()), id: \.offset) { _, item in
+                    if item.isTable {
+                        HTMLTableView(html: item.content, fontSize: fontSize)
+                            .padding(.vertical, 8)
+                    } else {
+                        Markdown(item.content)
+                            .markdownTheme(currentTheme)
+                    }
+                }
+            }
+        }
+    }
+    
+    private func parseContentWithTables(content: String, tables: [String: String]) -> [(isTable: Bool, content: String)] {
+        var result: [(isTable: Bool, content: String)] = []
+        
+        let placeholderPattern = "<!--HTML_TABLE_\\d+-->"
+        guard let regex = try? NSRegularExpression(pattern: placeholderPattern, options: []) else {
+            return [(false, content)]
+        }
+        
+        var lastEnd = content.startIndex
+        let nsRange = NSRange(content.startIndex..., in: content)
+        
+        for match in regex.matches(in: content, options: [], range: nsRange) {
+            if let range = Range(match.range, in: content) {
+                if lastEnd < range.lowerBound {
+                    let textBefore = String(content[lastEnd..<range.lowerBound])
+                    if !textBefore.isEmpty {
+                        result.append((false, textBefore))
+                    }
+                }
+                
+                let placeholder = String(content[range])
+                if let tableHtml = tables[placeholder] {
+                    result.append((true, tableHtml))
+                }
+                
+                lastEnd = range.upperBound
+            }
+        }
+        
+        if lastEnd < content.endIndex {
+            let textAfter = String(content[lastEnd...])
+            if !textAfter.isEmpty {
+                result.append((false, textAfter))
+            }
+        }
+        
+        return result
     }
     
     @ViewBuilder
@@ -195,8 +403,7 @@ struct SidebarButtonStyle: ButtonStyle {
                                 .padding(.horizontal)
                         }
 
-                        Markdown(processSuperscripts(document.content))
-                            .markdownTheme(currentTheme)
+                        contentWithTables
                             .padding()
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: document.fileURL == nil ? .center : .leading)
                     }
@@ -285,15 +492,28 @@ struct SidebarButtonStyle: ButtonStyle {
                 .font(.largeTitle)
                 .bold()
             
-            Text("A clean, native macOS Markdown viewer with support for themes, custom fonts, and Hugo-style frontmatter.")
+            Text("Markdown file viewer with support for:")
                 .multilineTextAlignment(.center)
                 .font(.body)
                 .foregroundColor(.secondary)
                 .padding(.horizontal)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("• Themes (System, Light, Dark, Solarized)")
+                Text("• Custom fonts (System, Hyperlegible, Serif)")
+                Text("• Adjustable font size")
+                Text("• Hugo frontmatter & shortcodes")
+                Text("• GitHub callouts (NOTE, WARNING, etc.)")
+                Text("• HTML tables")
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
             
             VStack(spacing: 8) {
-                Text("Version 1.0.0")
+                Text("Version 1.1.0")
                 Text("Created by Russell Dickenson")
+                Text("with assistance from AI models")
+                    .font(.caption2)
             }
             .font(.caption)
             .foregroundColor(.secondary)
@@ -344,10 +564,10 @@ struct SidebarButtonStyle: ButtonStyle {
                 
                 Picker("Font", selection: $fontFamily) {
                     Text("System").tag("System")
-                    Text("Open Dyslexic").tag("OpenDyslexic")
+                    Text("Hyperlegible").tag("Hyperlegible")
                     Text("Serif").tag("Serif")
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 .labelsHidden()
                 .help("Choose font family")
             }
@@ -367,7 +587,6 @@ struct SidebarButtonStyle: ButtonStyle {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(maxWidth: .infinity)
                 .help("Choose color theme")
             }
         }
@@ -386,9 +605,9 @@ struct SidebarButtonStyle: ButtonStyle {
             .text {
                 FontSize(fontSize)
                 switch fontFamily {
-                case "OpenDyslexic":
-                    FontFamily(.custom("OpenDyslexic"))
-                case "Serif":
+                case "Hyperlegible":
+            FontFamily(.custom("AtkinsonHyperlegible-Regular"))
+        case "Serif":
                     FontFamily(.system(.serif))
                 default:
                     FontFamily(.system(.default))
@@ -400,6 +619,10 @@ struct SidebarButtonStyle: ButtonStyle {
                     ForegroundColor(Solarized.base0)
                 }
             }
+            .code {
+                FontSize(fontSize)
+                FontFamilyVariant(.monospaced)
+            }
             .heading1 { configuration in
                 configuration.label
                     .relativeLineSpacing(.em(0.125))
@@ -408,9 +631,9 @@ struct SidebarButtonStyle: ButtonStyle {
                         FontWeight(.bold)
                         FontSize(.em(2))
                         switch fontFamily {
-                        case "OpenDyslexic":
-                            FontFamily(.custom("OpenDyslexic"))
-                        case "Serif":
+                        case "Hyperlegible":
+            FontFamily(.custom("AtkinsonHyperlegible-Regular"))
+        case "Serif":
                             FontFamily(.system(.serif))
                         default:
                             FontFamily(.system(.default))
@@ -431,9 +654,9 @@ struct SidebarButtonStyle: ButtonStyle {
                         FontWeight(.bold)
                         FontSize(.em(1.5))
                         switch fontFamily {
-                        case "OpenDyslexic":
-                            FontFamily(.custom("OpenDyslexic"))
-                        case "Serif":
+                        case "Hyperlegible":
+            FontFamily(.custom("AtkinsonHyperlegible-Regular"))
+        case "Serif":
                             FontFamily(.system(.serif))
                         default:
                             FontFamily(.system(.default))
@@ -454,9 +677,9 @@ struct SidebarButtonStyle: ButtonStyle {
                         FontWeight(.bold)
                         FontSize(.em(1.25))
                         switch fontFamily {
-                        case "OpenDyslexic":
-                            FontFamily(.custom("OpenDyslexic"))
-                        case "Serif":
+                        case "Hyperlegible":
+            FontFamily(.custom("AtkinsonHyperlegible-Regular"))
+        case "Serif":
                             FontFamily(.system(.serif))
                         default:
                             FontFamily(.system(.default))
@@ -476,9 +699,9 @@ struct SidebarButtonStyle: ButtonStyle {
                     .markdownTextStyle {
                         FontWeight(.bold)
                         switch fontFamily {
-                        case "OpenDyslexic":
-                            FontFamily(.custom("OpenDyslexic"))
-                        case "Serif":
+                        case "Hyperlegible":
+            FontFamily(.custom("AtkinsonHyperlegible-Regular"))
+        case "Serif":
                             FontFamily(.system(.serif))
                         default:
                             FontFamily(.system(.default))
@@ -494,9 +717,9 @@ struct SidebarButtonStyle: ButtonStyle {
                         FontWeight(.bold)
                         FontSize(.em(0.875))
                         switch fontFamily {
-                        case "OpenDyslexic":
-                            FontFamily(.custom("OpenDyslexic"))
-                        case "Serif":
+                        case "Hyperlegible":
+            FontFamily(.custom("AtkinsonHyperlegible-Regular"))
+        case "Serif":
                             FontFamily(.system(.serif))
                         default:
                             FontFamily(.system(.default))
@@ -513,9 +736,9 @@ struct SidebarButtonStyle: ButtonStyle {
                         FontSize(.em(0.85))
                         ForegroundColor(.secondary)
                         switch fontFamily {
-                        case "OpenDyslexic":
-                            FontFamily(.custom("OpenDyslexic"))
-                        case "Serif":
+                        case "Hyperlegible":
+            FontFamily(.custom("AtkinsonHyperlegible-Regular"))
+        case "Serif":
                             FontFamily(.system(.serif))
                         default:
                             FontFamily(.system(.default))
@@ -564,11 +787,14 @@ struct SidebarButtonStyle: ButtonStyle {
         }
     }
     
-    var backgroundColor: Color {
+    var viewBackgroundColor: Color {
+        let scheme = systemColorScheme
         switch selectedTheme {
         case .solarizedLight: return Solarized.base3
         case .solarizedDark: return Solarized.base03
-        default: return Color(NSColor.textBackgroundColor)
+        case .system: return scheme == .dark ? .black : .white
+        case .light: return .white
+        case .dark: return .black
         }
     }
     
@@ -602,8 +828,8 @@ struct SidebarButtonStyle: ButtonStyle {
     
     private func getFont(size: CGFloat) -> Font {
         switch fontFamily {
-        case "OpenDyslexic":
-            return Font.custom("OpenDyslexic", size: size)
+        case "Hyperlegible":
+            return Font.custom("AtkinsonHyperlegible-Regular", size: size)
         case "Serif":
             return Font.system(size: size, design: .serif)
         default:
@@ -612,9 +838,31 @@ struct SidebarButtonStyle: ButtonStyle {
     }
     
     private func processSuperscripts(_ markdown: String) -> String {
-        // Simple direct replacement - this should work if the HTML is preserved
-        return markdown
-            .replacingOccurrences(of: "<sup>", with: " ***")
-            .replacingOccurrences(of: "</sup>", with: "***")
+        print("DEBUG: Original content contains <sup>: \(markdown.contains("<sup>"))")
+        print("DEBUG: Sample: \(String(markdown.prefix(200)))")
+        
+        // Try multiple approaches to catch superscript tags
+        var processed = markdown
+        
+        // Approach 1: Direct string replacement (most reliable)
+        processed = processed.replacingOccurrences(of: "<sup>", with: "***")
+        processed = processed.replacingOccurrences(of: "</sup>", with: "***")
+        
+        // Approach 2: Regex backup (if string replacement fails)
+        let pattern = #"<sup>(.*?)</sup>"#
+        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) {
+            let range = NSRange(location: 0, length: processed.utf16.count)
+            processed = regex.stringByReplacingMatches(
+                in: processed, 
+                options: [], 
+                range: range, 
+                withTemplate: "***$1***"
+            )
+        }
+        
+        print("DEBUG: Processed content: \(String(processed.prefix(200)))")
+        print("DEBUG: Contains ***: \(processed.contains("***"))")
+        
+        return processed
     }
 }
