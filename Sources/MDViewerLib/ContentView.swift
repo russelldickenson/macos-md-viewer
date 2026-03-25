@@ -510,7 +510,7 @@ struct SidebarButtonStyle: ButtonStyle {
             .foregroundColor(.secondary)
             
             VStack(spacing: 8) {
-                Text("Version 1.1.0")
+                Text("Version 1.2.0")
                 Text("Created by Russell Dickenson")
                 Text("with assistance from AI models")
                     .font(.caption2)
