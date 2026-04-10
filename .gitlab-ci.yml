@@ -1,0 +1,65 @@
+stages:
+  - build
+  - package
+  - release
+
+variables:
+  SCHEME: "md.Viewer"
+  PROJECT: "md.Viewer.xcodeproj"
+  APP_NAME: "md.Viewer"
+  CONFIGURATION: "Release"
+
+build:
+  stage: build
+  tags:
+    - saas-macos-large-m2pro
+  script:
+    - xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration "$CONFIGURATION" -archivePath build/md.Viewer.xcarchive archive CODE_SIGN_IDENTITY="-" CODE_SIGNING_ALLOWED=YES
+  artifacts:
+    paths:
+      - build/md.Viewer.xcarchive
+    expire_in: 1 hour
+
+package:
+  stage: package
+  tags:
+    - saas-macos-large-m2pro
+  needs:
+    - build
+  script:
+    # Export the .app from the archive
+    - mkdir -p build/export
+    - cp -R "build/md.Viewer.xcarchive/Products/Applications/md.Viewer.app" build/export/
+
+    # Create DMG with Applications shortcut
+    - chmod +x scripts/create-dmg.sh
+    - ./scripts/create-dmg.sh build/export/md.Viewer.app build/md.Viewer.dmg
+
+    # Also create a zip for convenience
+    - cd build/export && zip -r ../md.Viewer.zip md.Viewer.app
+  artifacts:
+    paths:
+      - build/md.Viewer.dmg
+      - build/md.Viewer.zip
+    expire_in: 30 days
+
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  rules:
+    - if: $CI_COMMIT_TAG
+  needs:
+    - job: package
+      artifacts: true
+  script:
+    - echo "Creating release for tag $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: "md.Viewer $CI_COMMIT_TAG"
+    description: "Release $CI_COMMIT_TAG"
+    assets:
+      links:
+        - name: "md.Viewer.dmg"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/build/md.Viewer.dmg?job=package"
+          filepath: "/md.Viewer.dmg"
+          link_type: "package"
