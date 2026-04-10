@@ -30,6 +30,9 @@ let package = Package(
             name: "MDViewer",
             dependencies: [
                 "MDViewerLib"
+            ],
+            resources: [
+                .copy("Assets.xcassets")
             ]
         ),
         .testTarget(

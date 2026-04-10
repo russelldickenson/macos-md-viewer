@@ -227,6 +227,11 @@ struct SidebarButtonStyle: ButtonStyle {
         mainContent
             .background(viewBackgroundColor)
             .id(systemColorScheme)
+            .onReceive(NotificationCenter.default.publisher(for: .openMarkdownFile)) { notification in
+                if let url = notification.object as? URL {
+                    document.load(from: url)
+                }
+            }
             .overlay {
                 if document.isLoading {
                     VStack(spacing: 12) {
@@ -581,6 +586,15 @@ struct SidebarButtonStyle: ButtonStyle {
                 Text("HTML tables")
             }
             .font(.body)
+            .foregroundColor(.secondary)
+            
+            VStack(spacing: 4) {
+                Text("Version 1.3.0")
+                Text("Created by Russell Dickenson")
+                Text("with assistance from AI models")
+                    .font(.caption2)
+            }
+            .font(.caption)
             .foregroundColor(.secondary)
             
             Button("Close") {

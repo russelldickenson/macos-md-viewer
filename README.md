@@ -15,6 +15,7 @@ A simple, native macOS Markdown viewer built with SwiftUI and [MarkdownUI](https
   - **Themes:** Choose between System, Light, Dark, Solarized Light, and Solarized Dark.
   - **Fonts:** Adjust font size and select between System, Serif, and Monospace font families.
   - **Persistence:** Your theme and font settings are saved automatically.
+- **File Association:** md.Viewer registers as the default handler for `.md` (Markdown) files on macOS.
 
 ## Requirements
 - macOS 13.0 or later
