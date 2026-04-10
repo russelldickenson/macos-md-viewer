@@ -211,6 +211,9 @@ struct SidebarButtonStyle: ButtonStyle {
     @State private var dragDebouncer: Timer?
     @State private var targetSidebarWidth: CGFloat = 250
     @State private var isSidebarVisible = false
+    @State private var isDragTargeted = false
+    @State private var dragDelayTimer: Timer?
+    @State private var showDropZone = false
     
     @AppStorage("fontSize") private var fontSize: Double = 14.0
     @AppStorage("fontFamily") private var fontFamily: String = "System"
@@ -253,7 +256,22 @@ struct SidebarButtonStyle: ButtonStyle {
                 allowsMultipleSelection: false,
                 onCompletion: handleImport
             )
-            .onDrop(of: [.fileURL], isTargeted: nil, perform: handleDrop)
+            .onDrop(of: [.fileURL], isTargeted: $isDragTargeted, perform: handleDrop)
+            .onChange(of: isDragTargeted) { isTargeted in
+                if isTargeted {
+                    // Start delay timer when drag enters
+                    dragDelayTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
+                        DispatchQueue.main.async {
+                            showDropZone = true
+                        }
+                    }
+                } else {
+                    // Hide immediately and cancel timer when drag exits
+                    showDropZone = false
+                    dragDelayTimer?.invalidate()
+                    dragDelayTimer = nil
+                }
+            }
             .alert("Error", isPresented: $showErrorAlert) {
                 Button("OK", role: .cancel) { }
             } message: {
@@ -372,7 +390,9 @@ struct SidebarButtonStyle: ButtonStyle {
                                     // Debounce rapid updates to improve performance
                                     dragDebouncer?.invalidate()
                                     dragDebouncer = Timer.scheduledTimer(withTimeInterval: 0.016, repeats: false) { _ in
-                                        sidebarWidth = targetSidebarWidth
+                                        DispatchQueue.main.async {
+                                            sidebarWidth = targetSidebarWidth
+                                        }
                                     }
                                 }
                                 .onEnded { _ in 
@@ -390,26 +410,51 @@ struct SidebarButtonStyle: ButtonStyle {
                 }
 
                 // Main content
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if let title = document.title {
-                            Text(title)
-                                .font(.system(size: fontSize * 2, weight: .bold))
-                                .foregroundColor(titleColor)
-                                .padding(.top, 20)
-                                .padding(.horizontal)
-
-                            Divider()
-                                .padding(.horizontal)
+                ZStack {
+                    if document.fileURL == nil {
+                        // Welcome state - no ScrollView needed for proper centering
+                        VStack(spacing: 20) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 80))
+                                .foregroundColor(.blue)
+                            
+                            Text(document.content)
+                                .font(.system(size: max(24, fontSize), weight: .medium))
+                                .foregroundColor(.primary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding()
+                    } else {
+                        // Document content - use ScrollView
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 16) {
+                                if let title = document.title {
+                                    Text(title)
+                                        .font(.system(size: fontSize * 2, weight: .bold))
+                                        .foregroundColor(titleColor)
+                                        .padding(.top, 20)
+                                        .padding(.horizontal)
 
-                        contentWithTables
-                            .padding()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: document.fileURL == nil ? .center : .leading)
+                                    Divider()
+                                        .padding(.horizontal)
+                                }
+
+                                contentWithTables
+                                    .padding()
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    
+                    // Show drop zone only when no file is loaded and drag is active
+                    if showDropZone && document.fileURL == nil {
+                        dropZoneOverlay
+                    }
                 }
-                .frame(maxWidth: .infinity)
             }
         }
         .frame(minWidth: 500, minHeight: 400)
@@ -439,7 +484,7 @@ struct SidebarButtonStyle: ButtonStyle {
         .help(isSidebarVisible ? "Hide Table of Contents" : "Show Table of Contents")
         
         Button(action: { isImporting = true }) {
-            Label("Open", systemImage: "doc.badge.plus")
+            Label("Open", systemImage: "folder")
         }
         .help("Open Markdown File")
         
@@ -482,6 +527,35 @@ struct SidebarButtonStyle: ButtonStyle {
         return true
     }
     
+    var dropZoneOverlay: some View {
+        ZStack {
+            // Semi-transparent overlay
+            Color.black.opacity(0.1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            
+            // Drop zone content
+            VStack(spacing: 16) {
+                Image(systemName: "arrow.down.doc")
+                    .font(.system(size: 64))
+                    .foregroundColor(.primary)
+                
+                Text("Drop a Markdown file here")
+                    .font(.title2)
+                    .fontWeight(.medium)
+                    .foregroundColor(.primary)
+            }
+            .padding(32)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.white.opacity(0.9))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.primary.opacity(0.3), lineWidth: 2)
+                    )
+            )
+        }
+    }
+    
     var helpView: some View {
         VStack(spacing: 20) {
             Image(systemName: "doc.text.magnifyingglass")
@@ -499,23 +573,14 @@ struct SidebarButtonStyle: ButtonStyle {
                 .padding(.horizontal)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("• Themes (System, Light, Dark, Solarized)")
-                Text("• Custom fonts (System, Hyperlegible, Serif)")
-                Text("• Adjustable font size")
-                Text("• Hugo frontmatter & shortcodes")
-                Text("• GitHub callouts (NOTE, WARNING, etc.)")
-                Text("• HTML tables")
+                Text("Themes (System, Light, Dark, Solarized)")
+                Text("Custom fonts (System, Hyperlegible, Serif)")
+                Text("Adjustable font size")
+                Text("Hugo frontmatter & shortcodes")
+                Text("GitHub callouts (NOTE, WARNING, etc.)")
+                Text("HTML tables")
             }
-            .font(.caption)
-            .foregroundColor(.secondary)
-            
-            VStack(spacing: 8) {
-                Text("Version 1.2.0")
-                Text("Created by Russell Dickenson")
-                Text("with assistance from AI models")
-                    .font(.caption2)
-            }
-            .font(.caption)
+            .font(.body)
             .foregroundColor(.secondary)
             
             Button("Close") {

@@ -3,7 +3,7 @@ import Combine
 import SwiftSoup
 
 public class DocumentModel: ObservableObject {
-    @Published public var content: String = "# Welcome to md.Viewer\n\nA clean, native macOS Markdown viewer with support for themes, custom fonts, and Hugo-style frontmatter.\n\nDrag and drop a file or use the Open button to view markdown."
+    @Published public var content: String = "Open a Markdown file, or drag and drop one here."
     @Published public var title: String?
     @Published public var fileURL: URL?
     @Published public var isLoading: Bool = false
